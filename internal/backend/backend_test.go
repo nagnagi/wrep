@@ -1,0 +1,40 @@
+package backend
+
+import (
+	"strings"
+	"testing"
+
+	"wrep/internal/backend/hyprland"
+)
+
+func env(vars map[string]string) func(string) string {
+	return func(k string) string { return vars[k] }
+}
+
+func TestOpenAutoDetectsHyprland(t *testing.T) {
+	for _, name := range []string{"", Auto} {
+		b, err := Open(name, env(map[string]string{"HYPRLAND_INSTANCE_SIGNATURE": "x", "WAYLAND_DISPLAY": "wayland-1"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := b.(hyprland.Backend); !ok {
+			t.Errorf("Open(%q) = %T, want hyprland.Backend", name, b)
+		}
+	}
+}
+
+func TestOpenAutoNothingDetected(t *testing.T) {
+	_, err := Open(Auto, env(nil))
+	if err == nil || !strings.Contains(err.Error(), "no supported compositor") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestOpenByName(t *testing.T) {
+	if _, err := Open("hyprland", env(nil)); err != nil {
+		t.Errorf("explicit hyprland: %v", err)
+	}
+	if _, err := Open("bogus", env(nil)); err == nil || !strings.Contains(err.Error(), "unknown backend") {
+		t.Errorf("bogus: err = %v", err)
+	}
+}

@@ -9,12 +9,26 @@ import (
 	"os"
 	"strings"
 
-	"wrep/internal/hyprland"
+	"wrep/internal/backend"
 	"wrep/internal/launcher"
 	"wrep/internal/window"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
+
+// openBackend is a variable so tests can substitute a fake compositor.
+var openBackend = func(name string) (backend.Backend, error) {
+	return backend.Open(name, os.Getenv)
+}
+
+// backendFlag registers --backend, defaulting to $WREP_BACKEND or "auto".
+func backendFlag(fs *flag.FlagSet) *string {
+	def := os.Getenv("WREP_BACKEND")
+	if def == "" {
+		def = backend.Auto
+	}
+	return fs.String("backend", def, "compositor backend: "+strings.Join(backend.Names(), ", ")+" (env WREP_BACKEND)")
+}
 
 // Main runs the CLI with os.Args[1:].
 func Main(args []string) int {
@@ -50,12 +64,12 @@ func Run(stdout, stderr io.Writer, args []string) int {
 func usage(w io.Writer) {
 	fmt.Fprint(w, `usage: wrep <command> [options]
 
-List and switch Hyprland windows via a dmenu-compatible launcher.
+List and switch Wayland windows via a dmenu-compatible launcher.
 
 commands:
   list     list open windows
   switch   pick a window in a launcher and focus it
-  focus    focus a window by address
+  focus    focus a window by id
 
 run "wrep <command> -h" for command options.
 `)
@@ -73,9 +87,10 @@ func parseFormat(s string) (window.Format, error) {
 func cmdList(stdout, stderr io.Writer, args []string) int {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	asJSON := fs.Bool("json", false, "output raw JSON")
-	includeAll := fs.Bool("all", false, "include special-workspace and empty-title windows")
+	asJSON := fs.Bool("json", false, "output windows as JSON")
+	includeAll := fs.Bool("all", false, "include hidden and empty-title windows")
 	formatFlag := fs.String("format", string(window.FormatShort), "display format: short|full")
+	backendName := backendFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -84,7 +99,11 @@ func cmdList(stdout, stderr io.Writer, args []string) int {
 		fmt.Fprintf(stderr, "wrep: %v\n", err)
 		return 2
 	}
-	windows, err := hyprland.Clients()
+	b, err := openBackend(*backendName)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	windows, err := b.Windows()
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -108,8 +127,9 @@ func cmdSwitch(stdout, stderr io.Writer, args []string) int {
 	fs.SetOutput(io.Discard)
 	launcherName := fs.String("launcher", launcher.DefaultLauncher, "launcher to use: "+strings.Join(launcher.Names(), ", "))
 	prompt := fs.String("prompt", "Window> ", "launcher prompt")
-	includeAll := fs.Bool("all", false, "include special-workspace and empty-title windows")
+	includeAll := fs.Bool("all", false, "include hidden and empty-title windows")
 	formatFlag := fs.String("format", string(window.FormatShort), "display format: short|full")
+	backendName := backendFlag(fs)
 	icon := fs.Bool("icon", true, "show app icons (launchers that support them)")
 	iconMapPath := fs.String("icon-map", "", "enable class-to-icon mapping via this 'class=icon' file plus built-in defaults (default: off, launcher icon theme lookup only)")
 	if err := fs.Parse(args); err != nil {
@@ -127,7 +147,11 @@ func cmdSwitch(stdout, stderr io.Writer, args []string) int {
 			return fail(stderr, err)
 		}
 	}
-	windows, err := hyprland.Clients()
+	b, err := openBackend(*backendName)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	windows, err := b.Windows()
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -139,12 +163,12 @@ func cmdSwitch(stdout, stderr io.Writer, args []string) int {
 			if iconMap != nil {
 				// With a map configured, resolve through it (user map, then
 				// built-in defaults).
-				iconName = window.ResolveIcon(w.Class, iconMap)
+				iconName = window.ResolveIcon(w.AppID, iconMap)
 			} else {
 				// Without a map, resolve via the app's .desktop Icon and
 				// the XDG icon theme lookup; fall back to the class-derived
 				// name and let the launcher's own lookup try.
-				iconName = window.ResolveIconAuto(w.Class)
+				iconName = window.ResolveIconAuto(w.AppID)
 			}
 		}
 		lines = append(lines, window.FormatLine(w, format, iconName))
@@ -156,7 +180,7 @@ func cmdSwitch(stdout, stderr io.Writer, args []string) int {
 	if selected == "" {
 		return 0
 	}
-	if err := hyprland.FocusWindow(window.AddressFromLine(selected)); err != nil {
+	if err := b.Focus(window.IDFromLine(selected)); err != nil {
 		return fail(stderr, err)
 	}
 	return 0
@@ -165,14 +189,19 @@ func cmdSwitch(stdout, stderr io.Writer, args []string) int {
 func cmdFocus(stderr io.Writer, args []string) int {
 	fs := flag.NewFlagSet("focus", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	backendName := backendFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: wrep focus <address>")
+		fmt.Fprintln(stderr, "usage: wrep focus [--backend name] <id>")
 		return 2
 	}
-	if err := hyprland.FocusWindow(fs.Arg(0)); err != nil {
+	b, err := openBackend(*backendName)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if err := b.Focus(fs.Arg(0)); err != nil {
 		return fail(stderr, err)
 	}
 	return 0
