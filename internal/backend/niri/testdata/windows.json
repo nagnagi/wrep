@@ -1,0 +1,68 @@
+[
+  {
+    "id": 2,
+    "title": "niri - foot",
+    "app_id": "niriterm",
+    "pid": 1459174,
+    "workspace_id": 1,
+    "is_focused": false,
+    "is_floating": false,
+    "is_urgent": false,
+    "layout": {
+      "pos_in_scrolling_layout": [
+        1,
+        1
+      ],
+      "tile_size": [
+        504.0,
+        626.0
+      ],
+      "window_size": [
+        504,
+        626
+      ],
+      "tile_pos_in_workspace_view": null,
+      "window_offset_in_tile": [
+        0.0,
+        0.0
+      ]
+    },
+    "focus_timestamp": {
+      "secs": 135101,
+      "nanos": 570301367
+    }
+  },
+  {
+    "id": 3,
+    "title": "niri - foot",
+    "app_id": "second",
+    "pid": 1459255,
+    "workspace_id": 1,
+    "is_focused": true,
+    "is_floating": false,
+    "is_urgent": false,
+    "layout": {
+      "pos_in_scrolling_layout": [
+        2,
+        1
+      ],
+      "tile_size": [
+        504.0,
+        626.0
+      ],
+      "window_size": [
+        504,
+        626
+      ],
+      "tile_pos_in_workspace_view": null,
+      "window_offset_in_tile": [
+        0.0,
+        0.0
+      ]
+    },
+    "focus_timestamp": {
+      "secs": 135105,
+      "nanos": 495583647
+    }
+  }
+]
