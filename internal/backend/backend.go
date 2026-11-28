@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"wrep/internal/backend/hyprland"
+	"wrep/internal/backend/sway"
 	"wrep/internal/backend/wlr"
 	"wrep/internal/window"
 )
@@ -31,6 +32,7 @@ type entry struct {
 // (it knows workspaces), generic Wayland protocols last.
 var registry = []entry{
 	{"hyprland", "HYPRLAND_INSTANCE_SIGNATURE", func(func(string) string) Backend { return hyprland.Backend{} }},
+	{"sway", "SWAYSOCK", func(func(string) string) Backend { return sway.Backend{} }},
 	{"wlr", "WAYLAND_DISPLAY", func(getenv func(string) string) Backend { return &wlr.Backend{Getenv: getenv} }},
 }
 
