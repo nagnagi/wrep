@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"wrep/internal/backend/hyprland"
+	"wrep/internal/backend/wlr"
 )
 
 func env(vars map[string]string) func(string) string {
@@ -20,6 +21,16 @@ func TestOpenAutoDetectsHyprland(t *testing.T) {
 		if _, ok := b.(hyprland.Backend); !ok {
 			t.Errorf("Open(%q) = %T, want hyprland.Backend", name, b)
 		}
+	}
+}
+
+func TestOpenAutoFallsBackToWlr(t *testing.T) {
+	b, err := Open(Auto, env(map[string]string{"WAYLAND_DISPLAY": "wayland-1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := b.(*wlr.Backend); !ok {
+		t.Errorf("Open = %T, want *wlr.Backend", b)
 	}
 }
 

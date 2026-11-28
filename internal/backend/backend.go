@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"wrep/internal/backend/hyprland"
+	"wrep/internal/backend/wlr"
 	"wrep/internal/window"
 )
 
@@ -23,13 +24,14 @@ type entry struct {
 	name string
 	// env is the variable whose presence identifies the running compositor.
 	env  string
-	open func() Backend
+	open func(getenv func(string) string) Backend
 }
 
 // registry is ordered by detection priority: compositor-specific IPC first
 // (it knows workspaces), generic Wayland protocols last.
 var registry = []entry{
-	{"hyprland", "HYPRLAND_INSTANCE_SIGNATURE", func() Backend { return hyprland.Backend{} }},
+	{"hyprland", "HYPRLAND_INSTANCE_SIGNATURE", func(func(string) string) Backend { return hyprland.Backend{} }},
+	{"wlr", "WAYLAND_DISPLAY", func(getenv func(string) string) Backend { return &wlr.Backend{Getenv: getenv} }},
 }
 
 // Names returns the selectable backend names, "auto" first.
@@ -47,7 +49,7 @@ func Open(name string, getenv func(string) string) (Backend, error) {
 	if name == "" || name == Auto {
 		for _, e := range registry {
 			if getenv(e.env) != "" {
-				return e.open(), nil
+				return e.open(getenv), nil
 			}
 		}
 		return nil, fmt.Errorf("no supported compositor detected (set --backend; available: %s)",
@@ -55,7 +57,7 @@ func Open(name string, getenv func(string) string) (Backend, error) {
 	}
 	for _, e := range registry {
 		if e.name == name {
-			return e.open(), nil
+			return e.open(getenv), nil
 		}
 	}
 	return nil, fmt.Errorf("unknown backend: %s (available: %s)", name, strings.Join(Names(), ", "))
