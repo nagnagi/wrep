@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -20,6 +21,21 @@ func TestOpenAutoDetectsHyprland(t *testing.T) {
 		}
 		if _, ok := b.(hyprland.Backend); !ok {
 			t.Errorf("Open(%q) = %T, want hyprland.Backend", name, b)
+		}
+	}
+}
+
+func TestOpenAutoDetectsCompositorIPC(t *testing.T) {
+	for _, c := range []struct {
+		env  string
+		want string
+	}{{"SWAYSOCK", "sway.Backend"}, {"NIRI_SOCKET", "niri.Backend"}} {
+		b, err := Open(Auto, env(map[string]string{c.env: "/run/x.sock", "WAYLAND_DISPLAY": "wayland-1"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%T", b); got != c.want {
+			t.Errorf("%s set: Open = %s, want %s", c.env, got, c.want)
 		}
 	}
 }
