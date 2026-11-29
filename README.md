@@ -1,7 +1,7 @@
 # wrep
 
 <p align="center">
-  A single-binary CLI that lists the windows open in Hyprland (Wayland) and switches between them from a dmenu-compatible launcher such as fuzzel
+  A single-binary CLI that lists the windows open in a Wayland compositor (Hyprland, sway, niri, or any compositor with wlr-foreign-toplevel-management) and switches between them from a dmenu-compatible launcher such as fuzzel
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@ $ wrep list --format full
 
 ## Installation
 
-You need Hyprland with `hyprctl` at runtime, one of fuzzel, rofi, wofi, or dmenu (for `wrep switch`), and Go (build time only).
+At runtime you need a supported Wayland compositor (see [Backends](#backends)) and, for `wrep switch`, one of fuzzel, rofi, wofi, or dmenu. Go is needed at build time only.
 
 ```sh
 git clone https://github.com/nagnagi/wrep.git
@@ -56,15 +56,28 @@ A `PKGBUILD` is provided in this repository:
 makepkg -si
 ```
 
+## Backends
+
+wrep picks a backend from the session environment. Override it with `--backend <name>` or `WREP_BACKEND=<name>`.
+
+| Backend | Detected by | Lists via | Focuses via | Workspaces |
+|---|---|---|---|---|
+| `hyprland` | `HYPRLAND_INSTANCE_SIGNATURE` | `hyprctl clients -j` | `hyprctl dispatch` | yes |
+| `sway` | `SWAYSOCK` | `swaymsg -t get_tree` | `swaymsg [con_id=N] focus` | yes |
+| `niri` | `NIRI_SOCKET` | `niri msg --json windows` | `niri msg action focus-window` | yes |
+| `wlr` | `WAYLAND_DISPLAY` | wlr-foreign-toplevel-management protocol | the same protocol | no |
+
+`wlr` is the fallback for any other compositor that implements `zwlr_foreign_toplevel_manager_v1` (labwc, river, Wayfire, and others). wrep speaks the Wayland wire protocol itself, so it needs no extra tool at runtime. The protocol has no workspaces, so lines show only the title. Its window IDs are positions in the compositor's announcement order. `wrep switch` focuses exactly the window you picked, but an ID passed to a later `wrep focus` stays valid only while no window opens or closes in between. GNOME and KDE Plasma do not implement the protocol and are not supported.
+
 ## Features
 
-- The window list comes from `hyprctl clients -j`, fetched fresh on every invocation; the selected window is focused via `hyprctl dispatch`.
-- `wrep list` shows open windows as `<workspace> <title>`, with the workspace right-aligned to two digits; `--format full` appends the application class (`<workspace>  <title> - <class>`).
+- The window list is fetched fresh on every invocation.
+- `wrep list` shows open windows as `<workspace> <title>`, with the workspace right-aligned to two digits; `--format full` appends the app ID (`<workspace>  <title> - <app_id>`). Backends without workspaces omit the workspace column.
 - `wrep switch` pipes the list into a dmenu-compatible launcher (fuzzel by default; rofi, wofi, dmenu also supported) and focuses the selected window.
-- App icons in the launcher are resolved from each window class via the matching `.desktop` file (`Icon=` key) and the XDG icon theme. Disable with `--icon=false`; use `--icon-map <file>` for explicit `class=icon` mappings (built-in defaults such as `footclient` -> `utilities-terminal` apply).
-- Empty-title and special-workspace windows are hidden by default; include them with `--all`.
-- `wrep list --json` outputs the raw JSON for scripting.
-- Focus falls back from the legacy `dispatch focuswindow address:...` syntax to the Hyprland 0.55+ Lua form; addresses are validated against `^0x[0-9a-fA-F]+$` before use.
+- App icons in the launcher are resolved from each window's app ID via the matching `.desktop` file (`Icon=` key) and the XDG icon theme. Disable with `--icon=false`; use `--icon-map <file>` for explicit `class=icon` mappings (built-in defaults such as `footclient` -> `utilities-terminal` apply).
+- Hidden windows (Hyprland special workspaces and inactive group members, the sway scratchpad, minimized windows under `wlr`) and empty-title windows are left out by default; include them with `--all`.
+- `wrep list --json` prints `[{"id", "title", "app_id", "workspace", "hidden"}, ...]` in the same shape for every backend.
+- Each backend validates window IDs before they reach a command line. Hyprland focus falls back from the legacy `dispatch focuswindow address:...` syntax to the Hyprland 0.55+ Lua form.
 
 ## Usage
 
@@ -72,22 +85,36 @@ makepkg -si
 wrep list [--json] [--all] [--format short|full]      # list open windows
 wrep switch [--launcher fuzzel] [--prompt "Window> "]  # pick a window in a launcher and focus it
                [--all] [--format short|full] [--icon=false] [--icon-map <file>]
-wrep focus 0x55a1b9c2fb30                              # focus a window by address
+wrep focus 0x55a1b9c2fb30                              # focus a window by the ID `list` prints
 ```
+
+Every command accepts `--backend auto|hyprland|sway|niri|wlr`.
 
 | Command | Action |
 |---|---|
 | `wrep list` | List open windows |
 | `wrep switch` | Pick a window in a launcher and focus it |
-| `wrep focus <address>` | Focus a window by address |
+| `wrep focus <id>` | Focus a window by ID |
 
 For the options of each command, run `wrep <command> -h`.
 
-Example Hyprland keybind:
+Example keybinds:
 
 ```lua
--- hyprland.conf / hyprland.lua
+-- Hyprland (hyprland.lua)
 hl.bind("SUPER", "W", function() hl.exec_cmd("wrep switch --launcher fuzzel") end)
+```
+
+```
+# sway (~/.config/sway/config)
+bindsym $mod+w exec wrep switch
+```
+
+```kdl
+// niri (~/.config/niri/config.kdl)
+binds {
+    Mod+W { spawn "wrep" "switch"; }
+}
 ```
 
 ## License
@@ -109,7 +136,11 @@ Layout:
 main.go                  # entry point
 internal/window/         # Window type, filtering, line formatting, icon resolution
 internal/desktop/        # .desktop file lookup (class -> Icon)
-internal/hyprland/       # hyprctl calls (clients / focuswindow)
+internal/backend/        # Backend interface and environment detection
+internal/backend/hyprland/  # hyprctl
+internal/backend/sway/      # swaymsg
+internal/backend/niri/      # niri msg
+internal/backend/wlr/       # Wayland wire client for wlr-foreign-toplevel-management
 internal/launcher/       # handing the list to fuzzel / wofi / rofi / dmenu
 internal/cli/            # list / switch / focus commands
 ```

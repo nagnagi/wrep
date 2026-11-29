@@ -4,35 +4,23 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+
+	"wrep/internal/window"
 )
 
 const sampleClientsJSON = `[
-  {
-    "address": "0xaaa",
-    "mapped": true,
-    "hidden": false,
-    "workspace": {"id": 1, "name": "1"},
-    "monitor": 0,
-    "class": "footclient",
-    "title": "~ - foot",
-    "pid": 2338,
-    "fullscreen": 0
-  },
-  {
-    "address": "0xbbb",
-    "mapped": true,
-    "hidden": false,
-    "workspace": {"id": 2, "name": "2"},
-    "monitor": 1,
-    "class": "org.mozilla.Thunderbird",
-    "title": "Inbox - Mozilla Thunderbird",
-    "pid": 129134,
-    "fullscreen": 1
-  }
+  {"address": "0xaaa", "mapped": true, "hidden": false, "workspace": {"id": 1, "name": "1"},
+   "monitor": 0, "class": "footclient", "title": "~ - foot", "pid": 2338, "focusHistoryID": 0},
+  {"address": "0xbbb", "mapped": true, "hidden": false, "workspace": {"id": -98, "name": "special:magic"},
+   "monitor": -1, "class": "org.mozilla.Thunderbird", "title": "Inbox", "focusHistoryID": 1},
+  {"address": "0xccc", "mapped": true, "hidden": true, "workspace": {"id": 1, "name": "1"},
+   "monitor": 0, "class": "kitty", "title": "grouped", "focusHistoryID": 2},
+  {"address": "0xddd", "mapped": false, "workspace": {"id": 1, "name": "1"},
+   "monitor": 0, "class": "x", "title": "unmapped", "focusHistoryID": 3, "stableId": "18000029"}
 ]`
 
-// stubRunJSON replaces RunJSON for the duration of a test.
 func stubRunJSON(t *testing.T, fn func(args ...string) ([]byte, error)) {
 	t.Helper()
 	orig := RunJSON
@@ -47,72 +35,51 @@ func stubRunDispatch(t *testing.T, fn func(dispatcher string, args ...string) er
 	t.Cleanup(func() { RunDispatch = orig })
 }
 
-func TestClients(t *testing.T) {
+func TestWindows(t *testing.T) {
 	var gotArgs []string
 	stubRunJSON(t, func(args ...string) ([]byte, error) {
 		gotArgs = args
 		return []byte(sampleClientsJSON), nil
 	})
-	windows, err := Clients()
+	got, err := Backend{}.Windows()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(gotArgs) != 1 || gotArgs[0] != "clients" {
+	if !reflect.DeepEqual(gotArgs, []string{"clients"}) {
 		t.Errorf("args = %v, want [clients]", gotArgs)
 	}
-	if len(windows) != 2 {
-		t.Fatalf("len(windows) = %d, want 2", len(windows))
+	want := []window.Window{
+		{ID: "0xaaa", Title: "~ - foot", AppID: "footclient", Workspace: "1"},
+		{ID: "0xbbb", Title: "Inbox", AppID: "org.mozilla.Thunderbird", Workspace: "special:magic", Hidden: true},
+		{ID: "0xccc", Title: "grouped", AppID: "kitty", Workspace: "1", Hidden: true},
 	}
-	if windows[0].Address != "0xaaa" || windows[1].Title != "Inbox - Mozilla Thunderbird" {
-		t.Errorf("unexpected windows: %+v", windows)
-	}
-	if windows[1].Fullscreen != 1 {
-		t.Errorf("Fullscreen = %d, want 1", windows[1].Fullscreen)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Windows() =\n%+v\nwant\n%+v", got, want)
 	}
 }
 
-func TestClientsEmpty(t *testing.T) {
+func TestWindowsEmpty(t *testing.T) {
 	stubRunJSON(t, func(args ...string) ([]byte, error) { return []byte(""), nil })
-	windows, err := Clients()
+	windows, err := Backend{}.Windows()
 	if err != nil || windows != nil {
-		t.Errorf("Clients() = %v, %v; want nil, nil", windows, err)
+		t.Errorf("Windows() = %v, %v; want nil, nil", windows, err)
 	}
 }
 
-func TestClientsError(t *testing.T) {
-	stubRunJSON(t, func(args ...string) ([]byte, error) {
-		return nil, &HyprlandError{Msg: "boom"}
-	})
-	if _, err := Clients(); err == nil || err.Error() != "boom" {
+func TestWindowsError(t *testing.T) {
+	stubRunJSON(t, func(args ...string) ([]byte, error) { return nil, errors.New("boom") })
+	if _, err := (Backend{}).Windows(); err == nil || err.Error() != "boom" {
 		t.Errorf("err = %v, want boom", err)
 	}
 }
 
-func TestActiveWindow(t *testing.T) {
-	stubRunJSON(t, func(args ...string) ([]byte, error) {
-		return []byte(`{"address":"0xaaa","title":"~ - foot"}`), nil
-	})
-	w, err := ActiveWindow()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if w == nil || w.Address != "0xaaa" {
-		t.Errorf("ActiveWindow() = %+v", w)
-	}
-
-	stubRunJSON(t, func(args ...string) ([]byte, error) { return []byte(""), nil })
-	if w, err := ActiveWindow(); w != nil || err != nil {
-		t.Errorf("empty: ActiveWindow() = %v, %v", w, err)
-	}
-}
-
-func TestFocusWindowLegacySyntax(t *testing.T) {
+func TestFocusLegacySyntax(t *testing.T) {
 	var calls [][]string
 	stubRunDispatch(t, func(dispatcher string, args ...string) error {
 		calls = append(calls, append([]string{dispatcher}, args...))
 		return nil
 	})
-	if err := FocusWindow("0xaaa"); err != nil {
+	if err := (Backend{}).Focus("0xaaa"); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 1 || calls[0][0] != "focuswindow" || calls[0][1] != "address:0xaaa" {
@@ -120,44 +87,43 @@ func TestFocusWindowLegacySyntax(t *testing.T) {
 	}
 }
 
-func TestFocusWindowLuaFallback(t *testing.T) {
+func TestFocusLuaFallback(t *testing.T) {
 	var calls [][]string
 	stubRunDispatch(t, func(dispatcher string, args ...string) error {
 		calls = append(calls, append([]string{dispatcher}, args...))
 		if dispatcher == "focuswindow" {
-			return errors.New("lua syntax error") // legacy form refused
+			return errors.New("lua syntax error")
 		}
 		return nil
 	})
-	if err := FocusWindow("0xAAA123"); err != nil {
+	if err := (Backend{}).Focus("0xAAA123"); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 2 {
 		t.Fatalf("calls = %v", calls)
 	}
-	want := `hl.dsp.focus({ window = "address:0xAAA123" })`
-	if calls[1][0] != want {
+	if want := `hl.dsp.focus({ window = "address:0xAAA123" })`; calls[1][0] != want {
 		t.Errorf("lua call = %q, want %q", calls[1][0], want)
 	}
 }
 
-func TestFocusWindowRejectsInvalidAddress(t *testing.T) {
+func TestFocusRejectsInvalidAddress(t *testing.T) {
 	stubRunDispatch(t, func(dispatcher string, args ...string) error {
 		t.Error("must not dispatch for invalid address")
 		return nil
 	})
 	for _, bad := range []string{"0xZZ", "address:0x1; os.execute('x')", "", "0x1\n"} {
-		if err := FocusWindow(bad); err == nil {
-			t.Errorf("FocusWindow(%q) = nil, want error", bad)
+		if err := (Backend{}).Focus(bad); err == nil {
+			t.Errorf("Focus(%q) = nil, want error", bad)
 		}
 	}
 }
 
-func TestFocusWindowError(t *testing.T) {
+func TestFocusError(t *testing.T) {
 	stubRunDispatch(t, func(dispatcher string, args ...string) error {
 		return errors.New("no such window")
 	})
-	if err := FocusWindow("0xdead"); err == nil {
+	if err := (Backend{}).Focus("0xdead"); err == nil {
 		t.Error("want error")
 	}
 }

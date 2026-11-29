@@ -8,33 +8,43 @@ import (
 	"strings"
 	"testing"
 
-	"wrep/internal/hyprland"
+	"errors"
+
+	"wrep/internal/backend"
 	"wrep/internal/launcher"
 	"wrep/internal/window"
 )
 
-const clientsJSON = `[
-  {"address":"0xaaa","mapped":true,"hidden":false,"workspace":{"id":1,"name":"1"},
-   "monitor":0,"class":"footclient","title":"~ - foot","pid":1,"fullscreen":0},
-  {"address":"0xbbb","mapped":true,"hidden":false,"workspace":{"id":2,"name":"2"},
-   "monitor":-1,"class":"x","title":"","pid":2,"fullscreen":0}
-]`
+var fakeWindows = []window.Window{
+	{ID: "0xaaa", Title: "~ - foot", AppID: "footclient", Workspace: "1"},
+	{ID: "0xbbb", Title: "", AppID: "x", Workspace: "2", Hidden: true},
+}
 
-func stubHyprland(t *testing.T) *[]string {
+type fakeBackend struct {
+	windows    []window.Window
+	windowsErr error
+	focused    *[]string
+}
+
+func (f fakeBackend) Windows() ([]window.Window, error) { return f.windows, f.windowsErr }
+
+func (f fakeBackend) Focus(id string) error {
+	*f.focused = append(*f.focused, id)
+	return nil
+}
+
+// stubBackend makes every command use a fake backend. It returns the IDs
+// passed to Focus and the backend names requested.
+func stubBackend(t *testing.T) (focused, opened *[]string) {
 	t.Helper()
-	origJSON, origDispatch := hyprland.RunJSON, hyprland.RunDispatch
-	var dispatches []string
-	hyprland.RunJSON = func(args ...string) ([]byte, error) {
-		return []byte(clientsJSON), nil
+	focused, opened = &[]string{}, &[]string{}
+	orig := openBackend
+	openBackend = func(name string) (backend.Backend, error) {
+		*opened = append(*opened, name)
+		return fakeBackend{windows: fakeWindows, focused: focused}, nil
 	}
-	hyprland.RunDispatch = func(dispatcher string, args ...string) error {
-		dispatches = append(dispatches, dispatcher+" "+strings.Join(args, " "))
-		return nil
-	}
-	t.Cleanup(func() {
-		hyprland.RunJSON, hyprland.RunDispatch = origJSON, origDispatch
-	})
-	return &dispatches
+	t.Cleanup(func() { openBackend = orig })
+	return focused, opened
 }
 
 func run(t *testing.T, args ...string) (int, string, string) {
@@ -53,7 +63,7 @@ func isolateXDG(t *testing.T) {
 }
 
 func TestList(t *testing.T) {
-	stubHyprland(t)
+	stubBackend(t)
 	rc, out, _ := run(t, "list")
 	if rc != 0 {
 		t.Fatalf("rc = %d", rc)
@@ -65,7 +75,7 @@ func TestList(t *testing.T) {
 }
 
 func TestListFormatFull(t *testing.T) {
-	stubHyprland(t)
+	stubBackend(t)
 	rc, out, _ := run(t, "list", "--format", "full")
 	if rc != 0 {
 		t.Fatalf("rc = %d", rc)
@@ -77,7 +87,7 @@ func TestListFormatFull(t *testing.T) {
 }
 
 func TestListInvalidFormat(t *testing.T) {
-	stubHyprland(t)
+	stubBackend(t)
 	rc, _, stderr := run(t, "list", "--format", "bogus")
 	if rc != 2 || !strings.Contains(stderr, "invalid format") {
 		t.Errorf("rc = %d, stderr = %q", rc, stderr)
@@ -85,7 +95,7 @@ func TestListInvalidFormat(t *testing.T) {
 }
 
 func TestListJSON(t *testing.T) {
-	stubHyprland(t)
+	stubBackend(t)
 	rc, out, _ := run(t, "list", "--json")
 	if rc != 0 {
 		t.Fatalf("rc = %d", rc)
@@ -94,16 +104,16 @@ func TestListJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &windows); err != nil {
 		t.Fatalf("invalid JSON: %v", err)
 	}
-	if len(windows) != 1 || windows[0].Address != "0xaaa" {
+	if len(windows) != 1 || windows[0] != fakeWindows[0] {
 		t.Errorf("windows = %+v", windows)
 	}
-	if windows[0].Class != "footclient" {
-		t.Errorf("Class = %q", windows[0].Class)
+	if !strings.Contains(out, `"app_id": "footclient"`) {
+		t.Errorf("JSON lacks app_id: %s", out)
 	}
 }
 
 func TestListAll(t *testing.T) {
-	stubHyprland(t)
+	stubBackend(t)
 	rc, out, _ := run(t, "list", "--all")
 	if rc != 0 {
 		t.Fatalf("rc = %d", rc)
@@ -114,7 +124,7 @@ func TestListAll(t *testing.T) {
 }
 
 func TestSwitchFocusesSelected(t *testing.T) {
-	dispatches := stubHyprland(t)
+	focused, _ := stubBackend(t)
 	origSelect := launcher.Select
 	launcher.Select = func(name string, lines []string, prompt string) (string, error) {
 		if len(lines) != 1 {
@@ -128,13 +138,13 @@ func TestSwitchFocusesSelected(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("rc = %d", rc)
 	}
-	if len(*dispatches) != 1 || (*dispatches)[0] != "focuswindow address:0xaaa" {
-		t.Errorf("dispatches = %v", *dispatches)
+	if len(*focused) != 1 || (*focused)[0] != "0xaaa" {
+		t.Errorf("focused = %v", *focused)
 	}
 }
 
 func TestSwitchIconMetadata(t *testing.T) {
-	stubHyprland(t)
+	stubBackend(t)
 	isolateXDG(t)
 	origSelect := launcher.Select
 	var gotLines []string
@@ -167,7 +177,7 @@ func TestSwitchIconMetadata(t *testing.T) {
 }
 
 func TestSwitchIconMap(t *testing.T) {
-	stubHyprland(t)
+	stubBackend(t)
 	isolateXDG(t)
 	origSelect := launcher.Select
 	var gotLines []string
@@ -198,7 +208,7 @@ func TestSwitchIconMap(t *testing.T) {
 }
 
 func TestSwitchIconResolvedFromDesktop(t *testing.T) {
-	stubHyprland(t)
+	stubBackend(t)
 	home := t.TempDir()
 	sys := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", home)
@@ -241,7 +251,7 @@ func TestSwitchIconResolvedFromDesktop(t *testing.T) {
 }
 
 func TestSwitchCancel(t *testing.T) {
-	dispatches := stubHyprland(t)
+	focused, _ := stubBackend(t)
 	origSelect := launcher.Select
 	launcher.Select = func(name string, lines []string, prompt string) (string, error) {
 		return "", nil
@@ -249,32 +259,53 @@ func TestSwitchCancel(t *testing.T) {
 	t.Cleanup(func() { launcher.Select = origSelect })
 
 	rc, _, _ := run(t, "switch")
-	if rc != 0 || len(*dispatches) != 0 {
-		t.Errorf("rc = %d, dispatches = %v", rc, *dispatches)
+	if rc != 0 || len(*focused) != 0 {
+		t.Errorf("rc = %d, focused = %v", rc, *focused)
 	}
 }
 
 func TestFocus(t *testing.T) {
-	dispatches := stubHyprland(t)
+	focused, _ := stubBackend(t)
 	rc, _, _ := run(t, "focus", "0xabc")
 	if rc != 0 {
 		t.Fatalf("rc = %d", rc)
 	}
-	if (*dispatches)[0] != "focuswindow address:0xabc" {
-		t.Errorf("dispatches = %v", *dispatches)
+	if len(*focused) != 1 || (*focused)[0] != "0xabc" {
+		t.Errorf("focused = %v", *focused)
 	}
 }
 
-func TestHyprlandErrorExits1(t *testing.T) {
-	orig := hyprland.RunJSON
-	hyprland.RunJSON = func(args ...string) ([]byte, error) {
-		return nil, &hyprland.HyprlandError{Msg: "boom"}
-	}
-	t.Cleanup(func() { hyprland.RunJSON = orig })
+func TestBackendErrorExits1(t *testing.T) {
+	orig := openBackend
+	t.Cleanup(func() { openBackend = orig })
 
-	rc, _, stderr := run(t, "list")
-	if rc != 1 || !strings.Contains(stderr, "boom") {
-		t.Errorf("rc = %d, stderr = %q", rc, stderr)
+	openBackend = func(string) (backend.Backend, error) {
+		return fakeBackend{windowsErr: errors.New("boom")}, nil
+	}
+	if rc, _, stderr := run(t, "list"); rc != 1 || !strings.Contains(stderr, "boom") {
+		t.Errorf("windows error: rc = %d, stderr = %q", rc, stderr)
+	}
+
+	openBackend = func(string) (backend.Backend, error) { return nil, errors.New("no compositor") }
+	if rc, _, stderr := run(t, "focus", "0x1"); rc != 1 || !strings.Contains(stderr, "no compositor") {
+		t.Errorf("open error: rc = %d, stderr = %q", rc, stderr)
+	}
+}
+
+func TestBackendSelection(t *testing.T) {
+	_, opened := stubBackend(t)
+	origSelect := launcher.Select
+	launcher.Select = func(string, []string, string) (string, error) { return "", nil }
+	t.Cleanup(func() { launcher.Select = origSelect })
+	t.Setenv("WREP_BACKEND", "")
+	run(t, "list")
+	run(t, "list", "--backend", "sway")
+	t.Setenv("WREP_BACKEND", "niri")
+	run(t, "focus", "7")
+	run(t, "switch", "--backend", "hyprland")
+	want := []string{"auto", "sway", "niri", "hyprland"}
+	if strings.Join(*opened, ",") != strings.Join(want, ",") {
+		t.Errorf("opened = %v, want %v", *opened, want)
 	}
 }
 
